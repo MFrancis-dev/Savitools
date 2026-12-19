@@ -25,6 +25,27 @@ const NEXT_DIR = resolve(WEB_DIR, '.next');
 const DEFAULT_TIMEOUT_MS = 25_000;
 const POLL_INTERVAL_MS = 250;
 
+/** Upper bound for --timeout-ms: one hour is far beyond any real smoke run. */
+const MAX_TIMEOUT_MS = 3_600_000;
+
+class UsageError extends Error {}
+
+/**
+ * Parses a strictly positive integer option value in [min, max].
+ * `Number()` alone accepts '', '1e3', '0x10' and ' 42 ', so the raw text must be
+ * plain decimal digits before it is converted.
+ */
+function parseIntegerOption(flag, raw, min, max) {
+  if (!/^\d+$/.test(raw)) {
+    throw new UsageError(`${flag} must be a whole number, got "${raw}"`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new UsageError(`${flag} must be between ${min} and ${max}, got ${raw}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   const options = {
     port: undefined,
@@ -32,21 +53,33 @@ function parseArgs(argv) {
     help: false,
   };
 
+  // Every argument is validated before --help is honoured, so a typo next to
+  // --help is reported instead of silently printing the normal usage.
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i];
-    const next = argv[i + 1];
 
     if (arg === '--help' || arg === '-h') {
       options.help = true;
-    } else if (arg === '--port' || arg === '-p') {
-      if (!next) throw new Error(`${arg} requires a port number`);
-      options.port = Number(next);
-      i++;
-    } else if (arg === '--timeout-ms' || arg === '-t') {
-      if (!next) throw new Error(`${arg} requires a timeout in ms`);
-      options.timeoutMs = Number(next);
-      i++;
+      continue;
     }
+
+    if (arg === '--port' || arg === '-p' || arg === '--timeout-ms' || arg === '-t') {
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new UsageError(`${arg} requires a value`);
+      }
+      i++;
+      if (arg === '--port' || arg === '-p') {
+        options.port = parseIntegerOption(arg, value, 1, 65_535);
+      } else {
+        options.timeoutMs = parseIntegerOption(arg, value, 1, MAX_TIMEOUT_MS);
+      }
+      continue;
+    }
+
+    throw new UsageError(
+      arg.startsWith('-') ? `Unknown option "${arg}"` : `Unexpected argument "${arg}"`,
+    );
   }
 
   return options;
@@ -57,8 +90,8 @@ function printUsage() {
 Usage: node scripts/smoke-web-routes.mjs [options]
 
 Options:
-  -p, --port <number>        Port to bind Next.js server (default: find random free port)
-  -t, --timeout-ms <number>  Total timeout for server startup and smoke test (default: ${DEFAULT_TIMEOUT_MS})
+  -p, --port <number>        Port to bind Next.js server, 1-65535 (default: find random free port)
+  -t, --timeout-ms <number>  Total timeout for server startup and smoke test, 1-${MAX_TIMEOUT_MS} (default: ${DEFAULT_TIMEOUT_MS})
   -h, --help                 Display this help message
 `);
 }
@@ -255,6 +288,20 @@ function startNextServer(port) {
     detached: true,
   });
 }
+async function main() {
+  let args;
+  try {
+    args = parseArgs(process.argv);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    console.error(`Error: ${error.message}`);
+    console.error('Run "node scripts/smoke-web-routes.mjs --help" for usage.');
+    process.exit(2);
+  }
+  if (args.help) {
+    printUsage();
+    process.exit(0);
+  }
 
 /** Stops the server's process group and resolves once the leader has exited. */
 function stopServer(serverProcess) {

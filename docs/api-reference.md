@@ -2264,9 +2264,11 @@ curl -X POST http://localhost:3001/api/v1/sdkgen/generate \
   -d '{
     "spec": "fluxa",
     "language": "typescript",
-    "endpoint": "https://api.example.com"
+    "endpoint": "/v1/transfers"
   }'
 ```
+
+`endpoint` is optional. Omit it to generate code for every operation in the spec. When it is set, it must be one of the spec's paths, spelled exactly as the spec lists it (for example `/v1/transfers` in the `fluxa` spec).
 
 **Response (200):**
 
@@ -2275,6 +2277,18 @@ curl -X POST http://localhost:3001/api/v1/sdkgen/generate \
   "code": "// Generated TypeScript SDK\nimport axios from 'axios';\n..."
 }
 ```
+
+**Response (404), unknown endpoint path:**
+
+```json
+{
+  "statusCode": 404,
+  "message": "Endpoint \"/v1/transfer\" is not a path in the fluxa spec. Pass a path exactly as the spec lists it (for example \"/v1/transfers\", \"/v1/transfers/batch\", \"/v1/transfers/batch/{batchId}\", \"/v1/transfers/batch/{batchId}/export\", \"/v1/transfers/{id}\"), or omit endpoint to generate the full SDK.",
+  "error": "Not Found"
+}
+```
+
+The same status is returned for an unknown `spec` or an unsupported `language`.
 
 ---
 
